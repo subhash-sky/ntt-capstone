@@ -1,0 +1,6 @@
+# Hack Assembler in Python — Dependencies
+# This project uses only the Python 3 standard library.
+# No third-party packages are required.
+#
+# Python version: >= 3.10
+# (Uses the X | Y type-union syntax in type hints)
