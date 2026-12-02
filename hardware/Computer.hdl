@@ -1,0 +1,109 @@
+// =============================================================================
+// Computer.hdl — The Complete Hack Computer
+// =============================================================================
+// Project: Nand to Tetris — Project 5
+//
+// The top-level chip that wires together:
+//   ROM32K  — Instruction memory (stores the .hack program)
+//   CPU     — Fetches, decodes, and executes one instruction per cycle
+//   Memory  — Data memory (RAM + Screen + Keyboard)
+//
+// This is the ENTIRE Hack computer in one chip.
+//
+// INPUT:
+//   reset  — If 1, restart the program from the beginning (PC = 0)
+//
+// (No other inputs — the keyboard is built into Memory as a built-in chip)
+//
+// HOW IT WORKS (one clock cycle):
+//
+//   1. ROM32K  outputs the instruction at address PC
+//   2. CPU     reads that instruction + current Memory[A] value
+//   3. CPU     executes the instruction:
+//                - Updates A register, D register, PC
+//                - Optionally writes a value to Memory[A]
+//   4. Memory  receives write data + address from CPU
+//   5. PC      advances to point to the next instruction
+//   6. Repeat
+//
+// CONNECTION DIAGRAM:
+//
+//          reset
+//            │
+//            ▼
+//   ┌─────────────────────────────────────────────────┐
+//   │                   COMPUTER                       │
+//   │                                                  │
+//   │  ┌──────────┐    instruction    ┌─────────────┐  │
+//   │  │          │ ───────────────► │             │  │
+//   │  │  ROM32K  │                  │     CPU     │  │
+//   │  │          │ ◄─────────────── │             │  │
+//   │  └──────────┘      pc          └──────┬──────┘  │
+//   │                                       │         │
+//   │                             outM      │ addressM │
+//   │                             writeM    │          │
+//   │                                ▼      ▼         │
+//   │                           ┌──────────────┐      │
+//   │                           │    MEMORY    │      │
+//   │                           │  (RAM+Screen │      │
+//   │                           │  +Keyboard)  │      │
+//   │                           └──────┬───────┘      │
+//   │                                  │ inM           │
+//   │                                  └──────────────►│
+//   └─────────────────────────────────────────────────┘
+// =============================================================================
+
+CHIP Computer {
+
+    IN reset;
+
+    PARTS:
+
+    // -------------------------------------------------------------------------
+    // ROM32K — Instruction Memory
+    // Stores the assembled .hack program (loaded by the CPU Emulator).
+    // Addressed by the Program Counter (pc) output from CPU.
+    // Outputs the 16-bit instruction at address pc.
+    // -------------------------------------------------------------------------
+    ROM32K(address=pc, out=instruction);
+
+    // -------------------------------------------------------------------------
+    // CPU — Central Processing Unit
+    // Inputs:
+    //   inM        → current value at Memory[A]  (from Memory chip)
+    //   instruction → current instruction         (from ROM32K)
+    //   reset      → restart signal              (external input)
+    // Outputs:
+    //   outM       → value to write into Memory  (goes to Memory)
+    //   writeM     → write enable                (goes to Memory)
+    //   addressM   → memory address              (goes to Memory)
+    //   pc         → next instruction address    (goes to ROM32K)
+    // -------------------------------------------------------------------------
+    CPU(
+        inM=memOut,
+        instruction=instruction,
+        reset=reset,
+        outM=outM,
+        writeM=writeM,
+        addressM=addressM,
+        pc=pc
+    );
+
+    // -------------------------------------------------------------------------
+    // Memory — Data Memory
+    // Contains RAM16K + Screen + Keyboard (all memory-mapped).
+    // Inputs:
+    //   in      → data to write (outM from CPU)
+    //   load    → write enable  (writeM from CPU)
+    //   address → target address (addressM from CPU)
+    // Output:
+    //   out     → current value at address (fed back to CPU as inM)
+    // -------------------------------------------------------------------------
+    Memory(
+        in=outM,
+        load=writeM,
+        address=addressM,
+        out=memOut
+    );
+
+}

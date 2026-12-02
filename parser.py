@@ -34,7 +34,7 @@ def load_clean_lines(filepath: str) -> list[tuple[int, str]]:
     original_line_number is 1-based so error messages match a text editor.
     """
     clean = []
-    with open(filepath, "r") as fh:
+    with open(filepath, "r", encoding="utf-8", errors="ignore") as fh:
         for line_number, raw_line in enumerate(fh, start=1):
             text = strip_line(raw_line)
             if text:  # skip blank lines and pure comment lines

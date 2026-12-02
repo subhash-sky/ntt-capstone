@@ -1,0 +1,165 @@
+// =============================================================================
+// CPU.hdl — Hack Computer CPU
+// =============================================================================
+// Project: Nand to Tetris — Project 5
+// 
+// The Hack CPU. Executes one instruction per clock cycle.
+//
+// INPUTS:
+//   inM        [16]  — Value of Memory[A]  (M in instructions)
+//   instruction[16]  — Current 16-bit instruction from ROM
+//   reset           — If 1, restart program from ROM address 0
+//
+// OUTPUTS:
+//   outM       [16]  — Value to write into Memory[A]
+//   writeM           — If 1, write outM into Memory[A]
+//   addressM   [15]  — Address in Memory to read/write (= A register value)
+//   pc         [15]  — Address of next instruction (Program Counter)
+//
+// INSTRUCTION FORMAT:
+//
+//   A-instruction:  0 v v v v v v v v v v v v v v v
+//                   bit15=0 means A-instruction
+//                   Load bits[14..0] into A register
+//
+//   C-instruction:  1 1 1 a c c c c c c d d d j j j
+//                   bit15=1 means C-instruction
+//                   a      = bit12  (0=use A, 1=use M)
+//                   cccccc = bits[11..6]  (ALU computation)
+//                   ddd    = bits[5..3]   (destination)
+//                   jjj    = bits[2..0]   (jump condition)
+//
+// DESTINATION BITS (ddd):
+//   d1 = bit5 → store in A
+//   d2 = bit4 → store in D
+//   d3 = bit3 → store in Memory[A]
+//
+// JUMP BITS (jjj):
+//   j1 = bit2 → jump if ALU output < 0
+//   j2 = bit1 → jump if ALU output = 0
+//   j3 = bit0 → jump if ALU output > 0
+// =============================================================================
+
+CHIP CPU {
+
+    IN  inM[16],         // M value input  (M = contents of RAM[A])
+        instruction[16], // Instruction for execution
+        reset;           // Signals whether to re-start the current
+                         // program (reset==1) or continue executing
+                         // the current program (reset==0).
+
+    OUT outM[16],        // M value output
+        writeM,          // Write to M?
+        addressM[15],    // Address in data memory (of M)
+        pc[15];          // Address of next instruction
+
+    PARTS:
+
+    // -------------------------------------------------------------------------
+    // DECODE instruction type
+    // instruction[15] = 0  →  A-instruction
+    // instruction[15] = 1  →  C-instruction
+    // -------------------------------------------------------------------------
+    Not(in=instruction[15], out=isAInstruction);
+    // isCInstruction = instruction[15]  (used directly below)
+
+    // -------------------------------------------------------------------------
+    // A REGISTER
+    // Load A when:
+    //   (a) It is an A-instruction  → load the full 16-bit value
+    //   (b) It is a C-instruction AND d1 (bit5) = 1  → ALU result goes to A
+    // -------------------------------------------------------------------------
+
+    // ALU result → A  only when C-instruction AND dest includes A (bit5=1)
+    And(a=instruction[15], b=instruction[5], out=cInstrAndDestA);
+
+    // A register input mux: A-instruction → use instruction value
+    //                        C with dest=A → use ALU output
+    Mux16(a=instruction, b=aluOut, sel=cInstrAndDestA, out=aRegIn);
+
+    // Load A when: A-instruction  OR  (C-instruction AND dest=A)
+    Or(a=isAInstruction, b=cInstrAndDestA, out=loadA);
+    ARegister(in=aRegIn, load=loadA, out=aRegOut, out[0..14]=addressM);
+
+    // -------------------------------------------------------------------------
+    // D REGISTER
+    // Load D when: C-instruction AND d2 (bit4) = 1
+    // -------------------------------------------------------------------------
+    And(a=instruction[15], b=instruction[4], out=loadD);
+    DRegister(in=aluOut, load=loadD, out=dRegOut);
+
+    // -------------------------------------------------------------------------
+    // ALU input Y: either A register or Memory[A]
+    // Controlled by a-bit = instruction[12]
+    //   instruction[12] = 0  →  Y = A
+    //   instruction[12] = 1  →  Y = M (inM)
+    // -------------------------------------------------------------------------
+    Mux16(a=aRegOut, b=inM, sel=instruction[12], out=aluY);
+
+    // -------------------------------------------------------------------------
+    // ALU
+    // X input  = D register
+    // Y input  = A or M (selected above)
+    // Control bits from instruction[11..6] = c1 c2 c3 c4 c5 c6
+    // -------------------------------------------------------------------------
+    ALU(
+        x=dRegOut,
+        y=aluY,
+        zx=instruction[11],   // c1
+        nx=instruction[10],   // c2
+        zy=instruction[9],    // c3
+        ny=instruction[8],    // c4
+        f=instruction[7],     // c5
+        no=instruction[6],    // c6
+        out=aluOut,
+        out=outM,
+        zr=aluZero,
+        ng=aluNeg
+    );
+
+    // -------------------------------------------------------------------------
+    // WRITE TO MEMORY
+    // writeM = 1 when: C-instruction AND d3 (bit3) = 1
+    // -------------------------------------------------------------------------
+    And(a=instruction[15], b=instruction[3], out=writeM);
+
+    // -------------------------------------------------------------------------
+    // JUMP LOGIC
+    // Decide whether PC should jump to A register address
+    //
+    // ALU flags:
+    //   aluNeg  = 1 if out < 0
+    //   aluZero = 1 if out = 0
+    //   aluPos  = 1 if out > 0  (derived: not neg and not zero)
+    //
+    // Jump bits (j1 j2 j3) = instruction[2..0]
+    //   j1 (bit2) → jump if negative
+    //   j2 (bit1) → jump if zero
+    //   j3 (bit0) → jump if positive
+    // -------------------------------------------------------------------------
+
+    // Compute aluPos = NOT(aluNeg OR aluZero)
+    Or(a=aluNeg, b=aluZero, out=aluNegOrZero);
+    Not(in=aluNegOrZero, out=aluPos);
+
+    // Check each jump condition against the ALU flags
+    And(a=instruction[2], b=aluNeg,  out=jumpIfNeg);   // j1 AND ng
+    And(a=instruction[1], b=aluZero, out=jumpIfZero);  // j2 AND zr
+    And(a=instruction[0], b=aluPos,  out=jumpIfPos);   // j3 AND pos
+
+    // Any of the three conditions fires → jump candidate
+    Or(a=jumpIfNeg, b=jumpIfZero, out=jumpNegOrZero);
+    Or(a=jumpNegOrZero, b=jumpIfPos, out=jumpCandidate);
+
+    // Jump only allowed on C-instructions
+    And(a=instruction[15], b=jumpCandidate, out=doJump);
+
+    // -------------------------------------------------------------------------
+    // PROGRAM COUNTER
+    // If reset=1  → PC = 0
+    // If doJump=1 → PC = A register value
+    // Otherwise   → PC = PC + 1
+    // -------------------------------------------------------------------------
+    PC(in=aRegOut, load=doJump, inc=true, reset=reset, out[0..14]=pc);
+
+}
